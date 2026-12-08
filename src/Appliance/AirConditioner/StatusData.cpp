@@ -1,4 +1,5 @@
 #include "Appliance/AirConditioner/StatusData.h"
+#include <cmath>
 
 namespace dudanov {
 namespace midea {
@@ -94,6 +95,17 @@ void StatusData::setPreset(Preset preset) {
     default:
       break;
   }
+}
+
+bool FollowMeData::encodeTemp(float celsius, uint8_t &encoded) {
+  if (!std::isfinite(celsius))
+    return false;
+  // Clamp first only to keep lround() in range; anything clamped is out of the byte range anyway.
+  const long value = std::lround(std::fmax(-1000.0F, std::fmin(celsius, 1000.0F)) * 2.0F) + 50;
+  if (value < 0x00 || value > 0xFE)
+    return false;
+  encoded = static_cast<uint8_t>(value);
+  return true;
 }
 
 static uint8_t bcd2u8(uint8_t bcd) { return 10 * (bcd >> 4) + (bcd & 15); }

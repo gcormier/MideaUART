@@ -112,6 +112,11 @@ class StatusData : public FrameData {
     this->m_setMask(1, state, 64);
   }
 
+  /* FOLLOW ME */
+  /// Follow Me flag (byte 8, bit 7). Set by the appliance while it uses a reported room temperature.
+  bool getFollowMe() const { return this->m_getValue(8, 0x80); }
+  void setFollowMe(bool state) { this->m_setMask(8, state, 0x80); }
+
   bool isFahrenheits() const { return this->m_getValue(10, 4); }
   void setFahrenheits(bool state) { this->m_setMask(10, state, 4); }
 
@@ -156,6 +161,25 @@ class DisplayToggleData : public FrameData {
   DisplayToggleData() : FrameData({0x41, 0x61, 0x00, 0xFF, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00,
                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                    0x00, FrameData::m_getRandom()}) { this->appendCRC(); }
+};
+
+/// Reports an external room temperature ("Follow Me") over UART, like the remote's I Feel/Follow Me.
+/// Layout from mill1000/midea-msmart (SetFollowMeTemperatureCommand) and dudanov/MideaUART#60:
+///   41 <flags> 00 FF 01 <temp> 00 .. 00 <id> <crc>
+/// flags: 0x21, plus 0x40 for the beeper. temp: celsius * 2 + 50 (0.5 °C steps); 0xFF is not a value.
+/// The appliance replies with a regular 0xC0 status frame, enables Follow Me by itself and falls back
+/// to its own sensor after about 7 minutes without a new report, so the report must be repeated.
+class FollowMeData : public FrameData {
+ public:
+  FollowMeData(uint8_t encodedTemp, bool beeper)
+      : FrameData({0x41, static_cast<uint8_t>(beeper ? 0x61 : 0x21), 0x00, 0xFF, 0x01, encodedTemp, 0x00, 0x00,
+                   0x00, 0x00, 0x00, 0x00, 0x00, FrameData::m_getID()}) {
+    this->appendCRC();
+  }
+  /// Encodes celsius as celsius * 2 + 50, rounded to the nearest 0.5 °C.
+  /// Returns false for non-finite values and values outside the byte range (0xFF is reserved).
+  static bool encodeTemp(float celsius, uint8_t &encoded);
+  static float decodeTemp(uint8_t encoded) { return (static_cast<float>(encoded) - 50.0F) * 0.5F; }
 };
 
 class GetCapabilitiesData : public FrameData {

@@ -1,0 +1,14 @@
+name: Air conditioner tests
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run air conditioner tests with address and undefined behavior sanitizers
+        env:
+          SANITIZE: '1'
+        run: bash test/ac/run.sh
