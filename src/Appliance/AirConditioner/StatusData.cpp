@@ -120,6 +120,17 @@ bool StatusData::hasPowerUsage() const {
   return this->m_data.size() >= 20 && this->hasPowerInfo();
 }
 
+bool StatusData::hasValidPowerDigits() const {
+  if (!this->hasPowerUsage())
+    return false;
+  for (uint8_t idx = 16; idx <= 18; ++idx) {
+    const uint8_t value = this->m_data[idx];
+    if ((value >> 4) > 9 || (value & 15) > 9)
+      return false;
+  }
+  return true;
+}
+
 float StatusData::getPowerUsage() const {
   if (!this->hasPowerUsage())
     return 0.0F;

@@ -71,8 +71,8 @@ class StatusData : public FrameData {
                             0x00, 0x00, 0x00, 0x00}) {}
   StatusData(const FrameData &data) : FrameData(data) {}
 
-  // Minimum size of a received status frame: getters read up to byte 21, plus the trailing CRC byte.
-  static const uint8_t MIN_STATUS_SIZE = 23;
+  // Minimum size of a status payload (without the integrity byte): getters read up to byte 21.
+  static const uint8_t MIN_STATUS_SIZE = 22;
   // Zero-pads a short status frame so getters never read past the buffer. Returns true if padding was added.
   bool padStatusFields() {
     if (this->m_data.size() >= MIN_STATUS_SIZE)
@@ -120,6 +120,8 @@ class StatusData : public FrameData {
 
   /* POWER USAGE */
   bool hasPowerUsage() const;
+  /// True if the power bytes 16..18 are valid BCD digits.
+  bool hasValidPowerDigits() const;
   float getPowerUsage() const;
 
   void setBeeper(bool state) {

@@ -166,6 +166,11 @@ void AirConditioner::m_getPowerUsage() {
       const auto status = data.to<StatusData>();
       if (!status.hasPowerUsage())
         return ResponseStatus::RESPONSE_WRONG;
+      // Reject corrupted replies: a bad integrity byte or non-BCD digits would decode as a power spike.
+      if ((!status.hasValidCRC() && !status.hasValidChecksum()) || !status.hasValidPowerDigits()) {
+        LOG_W(TAG, "Corrupted GET_POWERUSAGE reply ignored.");
+        return ResponseStatus::RESPONSE_WRONG;
+      }
       if (this->m_powerUsage != status.getPowerUsage()) {
         this->m_powerUsage = status.getPowerUsage();
         this->sendUpdate();
@@ -230,9 +235,11 @@ void setProperty(T &property, const T &value, bool &update) {
 }
 
 ResponseStatus AirConditioner::m_readStatus(FrameData data) {
-  if (data.size() == 0 || !data.hasStatus())
+  // hasStatus() checks the ID, a minimum length and the payload integrity byte.
+  if (!data.hasStatus())
     return ResponseStatus::RESPONSE_WRONG;
-  StatusData newStatus = data.to<StatusData>();
+  // The integrity byte must not be decoded as an optional status field.
+  StatusData newStatus(FrameData(data.data(), data.size() - 1));
   const uint8_t rxSize = newStatus.size();
   if (newStatus.padStatusFields())
     LOG_D(TAG, "Short status frame (%u bytes). Missing fields read as zero.", rxSize);
