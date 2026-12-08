@@ -166,14 +166,16 @@ void AirConditioner::m_getPowerUsage() {
       const auto status = data.to<StatusData>();
       if (!status.hasPowerUsage())
         return ResponseStatus::RESPONSE_WRONG;
-      // Reject corrupted replies: non-BCD digits would decode as a power spike. The integrity
-      // byte is not checked here: on some units it is not a CRC8 or additive checksum.
-      if (!status.hasValidPowerDigits()) {
-        LOG_W(TAG, "Corrupted GET_POWERUSAGE reply ignored.");
+      // In BCD mode, reject non-BCD digits: they would decode as a power spike. Units that
+      // report binary power fail this check on every reply, so it is skipped for them. The
+      // integrity byte is not checked: on some units it is not a CRC8 or additive checksum.
+      if (this->m_powerFormat == POWER_FORMAT_BCD && !status.hasValidPowerDigits()) {
+        LOG_W(TAG, "Non-BCD GET_POWERUSAGE reply ignored. The unit may report binary power.");
         return ResponseStatus::RESPONSE_WRONG;
       }
-      if (this->m_powerUsage != status.getPowerUsage()) {
-        this->m_powerUsage = status.getPowerUsage();
+      const float usage = status.getPowerUsage(this->m_powerFormat);
+      if (this->m_powerUsage != usage) {
+        this->m_powerUsage = usage;
         this->sendUpdate();
       }
       return ResponseStatus::RESPONSE_OK;
