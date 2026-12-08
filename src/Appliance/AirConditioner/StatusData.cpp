@@ -116,8 +116,9 @@ void StatusData::setPreset(Preset preset) {
 static uint8_t bcd2u8(uint8_t bcd) { return 10 * (bcd >> 4) + (bcd & 15); }
 
 bool StatusData::hasPowerUsage() const {
-  // Power usage is BCD in bytes 16..18. The last byte of the data is the CRC.
-  return this->m_data.size() >= 20 && this->hasPowerInfo();
+  // Power usage is BCD in bytes 16..18. Not every unit appends an integrity byte, so only
+  // require the value bytes themselves.
+  return this->m_data.size() >= 19 && this->hasPowerInfo();
 }
 
 bool StatusData::hasValidPowerDigits() const {

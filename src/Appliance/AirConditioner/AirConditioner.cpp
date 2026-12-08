@@ -166,8 +166,9 @@ void AirConditioner::m_getPowerUsage() {
       const auto status = data.to<StatusData>();
       if (!status.hasPowerUsage())
         return ResponseStatus::RESPONSE_WRONG;
-      // Reject corrupted replies: a bad integrity byte or non-BCD digits would decode as a power spike.
-      if ((!status.hasValidCRC() && !status.hasValidChecksum()) || !status.hasValidPowerDigits()) {
+      // Reject corrupted replies: non-BCD digits would decode as a power spike. The integrity
+      // byte is not checked here: on some units it is not a CRC8 or additive checksum.
+      if (!status.hasValidPowerDigits()) {
         LOG_W(TAG, "Corrupted GET_POWERUSAGE reply ignored.");
         return ResponseStatus::RESPONSE_WRONG;
       }
