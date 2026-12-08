@@ -16,6 +16,9 @@ struct Control {
   Optional<Preset> preset{};
   Optional<FanMode> fanMode{};
   Optional<SwingMode> swingMode{};
+  /// Follow Me flag in SET_STATUS. Normally only used to switch Follow Me off early:
+  /// setFollowMeTemp() turns it on by itself.
+  Optional<bool> followMe{};
 };
 
 class AirConditioner : public ApplianceBase {
@@ -40,6 +43,19 @@ class AirConditioner : public ApplianceBase {
   Preset getPreset() const { return this->m_preset; }
   const Capabilities &getCapabilities() const { return this->m_capabilities; }
   void displayToggle() { this->m_displayToggle(); }
+  /// Report an external room temperature in °C ("Follow Me"). The appliance falls back to its own
+  /// sensor about 7 minutes after the last report, so call this periodically (every minute or so).
+  /// Returns false if the value cannot be encoded. While a report is in flight, newer values replace
+  /// the pending one, so calling it often does not grow the request queue.
+  bool setFollowMeTemp(float celsius);
+  /// Follow Me flag as last reported by the appliance.
+  bool getFollowMe() const { return this->m_followMe; }
+  /// Switch Follow Me on or off with a SET_STATUS request.
+  void setFollowMe(bool state) {
+    Control control;
+    control.followMe = state;
+    this->control(control);
+  }
  protected:
   void m_getPowerUsage();
   void m_getCapabilities();
@@ -47,6 +63,7 @@ class AirConditioner : public ApplianceBase {
   void m_setStatus(StatusData status);
   void m_processPendingControl();
   void m_displayToggle();
+  void m_sendFollowMe(uint8_t encodedTemp);
   ResponseStatus m_readStatus(FrameData data);
   Capabilities m_capabilities{};
   Timer m_powerUsageTimer;
@@ -66,6 +83,11 @@ class AirConditioner : public ApplianceBase {
   // Control received while a SET_STATUS request was in flight
   Control m_pendingControl{};
   bool m_hasPendingControl{};
+  bool m_followMe{};
+  // A FOLLOW_ME request is queued or in flight
+  bool m_followMeBusy{};
+  // Latest value received while a FOLLOW_ME request was busy
+  Optional<uint8_t> m_followMePending{};
 };
 
 }  // namespace ac

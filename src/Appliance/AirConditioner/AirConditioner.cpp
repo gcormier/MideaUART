@@ -53,6 +53,7 @@ void AirConditioner::control(const Control &control) {
     mergeOptional(this->m_pendingControl.preset, control.preset);
     mergeOptional(this->m_pendingControl.fanMode, control.fanMode);
     mergeOptional(this->m_pendingControl.swingMode, control.swingMode);
+    mergeOptional(this->m_pendingControl.followMe, control.followMe);
     this->m_hasPendingControl = true;
     LOG_D(TAG, "SET_STATUS(0x40) request in progress. Control deferred...");
     return;
@@ -89,6 +90,10 @@ void AirConditioner::control(const Control &control) {
       hasUpdate = true;
       status.setSwingMode(control.swingMode.value());
     }
+  }
+  if (control.followMe.hasUpdate(this->m_followMe)) {
+    hasUpdate = true;
+    status.setFollowMe(control.followMe.value());
   }
   if (control.targetTemp.hasUpdate(this->m_targetTemp)) {
     hasUpdate = true;
@@ -229,6 +234,43 @@ void AirConditioner::m_displayToggle() {
   );
 }
 
+bool AirConditioner::setFollowMeTemp(float celsius) {
+  uint8_t encoded;
+  if (!FollowMeData::encodeTemp(celsius, encoded)) {
+    LOG_W(TAG, "Follow Me temperature cannot be encoded, not sent.");
+    return false;
+  }
+  if (this->m_followMeBusy) {
+    // Keep only the newest value; it is sent when the current request completes.
+    this->m_followMePending = encoded;
+    return true;
+  }
+  this->m_sendFollowMe(encoded);
+  return true;
+}
+
+void AirConditioner::m_sendFollowMe(uint8_t encodedTemp) {
+  this->m_followMeBusy = true;
+  this->m_followMePending.clear();
+  auto onDone = [this]() {
+    this->m_followMeBusy = false;
+    if (this->m_followMePending.hasValue())
+      this->m_sendFollowMe(this->m_followMePending.value());
+  };
+  LOG_D(TAG, "Enqueuing a FOLLOW_ME(0x41) request...");
+  this->m_queueRequest(FrameType::DEVICE_QUERY, FollowMeData(encodedTemp, this->m_beeper),
+    // onData
+    std::bind(&AirConditioner::m_readStatus, this, std::placeholders::_1),
+    // onSuccess
+    onDone,
+    // onError
+    [this, onDone]() {
+      LOG_W(TAG, "FOLLOW_ME(0x41) request failed...");
+      onDone();
+    }
+  );
+}
+
 template<typename T>
 void setProperty(T &property, const T &value, bool &update) {
   if (property != value) {
@@ -262,6 +304,7 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   setProperty(this->m_targetTemp, newStatus.getTargetTemp(), hasUpdate);
   setProperty(this->m_indoorTemp, newStatus.getIndoorTemp(), hasUpdate);
   setProperty(this->m_outdoorTemp, newStatus.getOutdoorTemp(), hasUpdate);
+  setProperty(this->m_followMe, newStatus.getFollowMe(), hasUpdate);
   setProperty(this->m_indoorHumidity, newStatus.getHumiditySetpoint(), hasUpdate);
   if (hasUpdate)
     this->sendUpdate();

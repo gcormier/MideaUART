@@ -57,6 +57,13 @@ static inline void changeAuto25() {
   ac.control(control);
 }
 
+// Example how can report the room temperature from another sensor ("Follow Me", no IR needed).
+// The appliance falls back to its own sensor about 7 minutes after the last report,
+// so call this periodically (every minute is fine) and whenever the sensor changes.
+static inline void reportRoomTemp(float celsius) {
+  ac.setFollowMeTemp(celsius);
+}
+
 // Here you may get new properties states
 void onStateChange() {
   ac.getTargetTemp();
@@ -65,6 +72,7 @@ void onStateChange() {
   ac.getPreset();
   ac.getSwingMode();
   ac.getFanMode();
+  ac.getFollowMe();  // true while the appliance uses the reported temperature
 }
 
 void setup() {
