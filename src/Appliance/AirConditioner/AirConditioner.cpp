@@ -98,6 +98,11 @@ void AirConditioner::control(const Control &control) {
   if (control.targetTemp.hasUpdate(this->m_targetTemp)) {
     hasUpdate = true;
     status.setTargetTemp(control.targetTemp.value());
+  } else if (hasUpdate && this->m_targetTemp >= 16.0F) {
+    // Re-encode the current setpoint. The copied status refreshes bytes 1..10 only, so byte 18
+    // would go out empty with byte 2 alone holding the setpoint, and byte 2 cannot say 16 °C
+    // (setTargetTemp() never sends that). At 16 °C units move to 17 °C and ignore the command.
+    status.setTargetTemp(this->m_targetTemp);
   }
   if (hasUpdate) {
     this->m_sendControl = true;

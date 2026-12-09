@@ -31,6 +31,8 @@ class FakeAppliance : public Stream {
   uint8_t indoorRaw{90};      // 20.0 °C, raw = celsius * 2 + 50
   uint8_t ownSensorRaw{90};
   bool mute{};                // drop requests to test timeouts
+  uint8_t modeTemp{(MODE_COOL << 5) | 8};  // status byte 2: cool, 24 °C
+  uint8_t newTemp{};          // status byte 13: new-format setpoint (celsius - 12), 0 = absent
   unsigned followMeReports{};
 
   int available() override { return input.size(); }
@@ -74,7 +76,7 @@ class FakeAppliance : public Stream {
     Bytes body(22, 0);
     body[0] = 0xC0;
     body[1] = 0x01;                 // power on
-    body[2] = (MODE_COOL << 5) | 8; // cool, 24 °C
+    body[2] = modeTemp;
     body[3] = FAN_AUTO;
     body[4] = 0x7F;
     body[5] = 0x7F;
@@ -82,6 +84,7 @@ class FakeAppliance : public Stream {
     body[8] = followMe ? 0x80 : 0x00;
     body[11] = indoorRaw;
     body[12] = 0xFF;
+    body[13] = newTemp;
     body.push_back(crc8(body));
     return body;
   }
@@ -263,6 +266,36 @@ static void testControlKeepsAndClearsFlag() {
   assert(r.unit.setStatusFrames().size() == 2);
 }
 
+// A control that does not change the setpoint must still carry it. At 16 °C byte 2 alone cannot
+// hold it, and a Senville unit answered such a Freeze Protection request by moving to 17 °C and
+// ignoring the preset.
+static void testControlKeepsSetpoint() {
+  Rig r;
+  r.unit.modeTemp = (MODE_HEAT << 5) | 0;  // heat, 16 °C
+  r.unit.newTemp = 16 - 12;
+  r.run(2000);
+  assert(r.ac.getTargetTemp() == 16.0F && r.ac.getMode() == MODE_HEAT);
+  Control c;
+  c.preset = PRESET_FREEZE_PROTECTION;
+  r.ac.control(c);
+  r.run(2000);
+  auto sets = r.unit.setStatusFrames();
+  assert(sets.size() == 1);
+  assert(sets[0][21] & 0x80);            // Freeze Protection
+  assert(sets[0][18] == 16 - 12);        // new-format setpoint: 16 °C
+  assert((sets[0][2] & 15) == 1);        // byte 2 as setTargetTemp(16) writes it
+  assert((sets[0][2] >> 5) == MODE_HEAT);
+  // Same at a normal setpoint: a swing change keeps 24 °C in both fields.
+  Rig r2;
+  r2.run(2000);
+  Control s;
+  s.swingMode = SWING_VERTICAL;
+  r2.ac.control(s);
+  r2.run(2000);
+  sets = r2.unit.setStatusFrames();
+  assert(sets.size() == 1 && sets[0][18] == 24 - 12 && (sets[0][2] & 15) == 8);
+}
+
 int main() {
   testEncoding();
   testFrameLayout();
@@ -273,5 +306,6 @@ int main() {
   testTimeoutRecovers();
   testRejectsBadValues();
   testControlKeepsAndClearsFlag();
-  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag");
+  testControlKeepsSetpoint();
+  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept");
 }
