@@ -142,6 +142,16 @@ class StatusData : public FrameData {
   bool getFollowMe() const { return this->m_getValue(8, 0x80); }
   void setFollowMe(bool state) { this->m_setMask(8, state, 0x80); }
 
+  /* DISPLAY */
+  /// Display state (byte 14, bits 4..6): 7 means off, other values are on (some units report a
+  /// brightness level). Based on dudanov/MideaUART#52.
+  bool getDisplayOn() const { return this->m_getValue(14, 7, 4) != 7; }
+
+  /* PURIFIER */
+  /// Air purifier (ionizer) flag: byte 9, bit 5, the same bit in SET_STATUS and in the status reply.
+  bool getPurifier() const { return this->m_getValue(9, 0x20); }
+  void setPurifier(bool state) { this->m_setMask(9, state, 0x20); }
+
   bool isFahrenheits() const { return this->m_getValue(10, 4); }
   void setFahrenheits(bool state) { this->m_setMask(10, state, 4); }
 
@@ -179,6 +189,18 @@ class QueryPowerData : public FrameData {
   QueryPowerData() : FrameData({0x41, 0x21, 0x01, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                 0x00, 0x04, FrameData::m_getID()}) { this->appendCRC(); }
+};
+
+/// Sets two 0xB0 properties: the prompt tone (0x001A) and a vane angle, vertical (0x0009) or
+/// horizontal (0x000A). Each property is <id lo> <id hi> <length> <value>.
+/// Layout from dudanov/MideaUART#42; property ids as in midea-msmart and midea_ac_lan.
+///   B0 02 1A 00 01 <beep> <09|0A> 00 01 <angle> <random> <crc>
+class SetVaneAngleData : public FrameData {
+ public:
+  SetVaneAngleData(bool horizontal, uint8_t angle, bool beeper)
+      : FrameData({0xB0, 0x02, 0x1A, 0x00, 0x01, static_cast<uint8_t>(beeper ? 1 : 0),
+                   static_cast<uint8_t>(horizontal ? 0x0A : 0x09), 0x00, 0x01, angle,
+                   FrameData::m_getRandom()}) { this->appendCRC(); }
 };
 
 class DisplayToggleData : public FrameData {

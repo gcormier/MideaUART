@@ -19,6 +19,17 @@ struct Control {
   /// Follow Me flag in SET_STATUS. Normally only used to switch Follow Me off early:
   /// setFollowMeTemp() turns it on by itself.
   Optional<bool> followMe{};
+  /// Air purifier (ionizer) flag in SET_STATUS. Units without one ignore it.
+  Optional<bool> purifier{};
+};
+
+/// Fixed vane positions for setVaneAngle(), as the 0xB0 property values (midea-msmart SwingAngle).
+enum VaneAngle : uint8_t {
+  VANE_POS_1 = 1,
+  VANE_POS_2 = 25,
+  VANE_POS_3 = 50,
+  VANE_POS_4 = 75,
+  VANE_POS_5 = 100,
 };
 
 class AirConditioner : public ApplianceBase {
@@ -50,6 +61,19 @@ class AirConditioner : public ApplianceBase {
   bool setFollowMeTemp(float celsius);
   /// Follow Me flag as last reported by the appliance.
   bool getFollowMe() const { return this->m_followMe; }
+  /// Display (front panel) state from the status reply: false when the unit reports it off.
+  bool getDisplayOn() const { return this->m_displayOn; }
+  /// Air purifier (ionizer) flag as last reported by the appliance.
+  bool getPurifier() const { return this->m_purifier; }
+  /// Switch the air purifier on or off with a SET_STATUS request.
+  void setPurifier(bool state) {
+    Control control;
+    control.purifier = state;
+    this->control(control);
+  }
+  /// Move the vertical (up/down) or horizontal (left/right) vane to a fixed position with an 0xB0
+  /// property request. Only units with step-positioned vanes support it. Swing on that axis stops.
+  void setVaneAngle(bool horizontal, VaneAngle angle);
   /// Switch Follow Me on or off with a SET_STATUS request.
   void setFollowMe(bool state) {
     Control control;
@@ -84,6 +108,8 @@ class AirConditioner : public ApplianceBase {
   Control m_pendingControl{};
   bool m_hasPendingControl{};
   bool m_followMe{};
+  bool m_displayOn{true};
+  bool m_purifier{};
   // A FOLLOW_ME request is queued or in flight
   bool m_followMeBusy{};
   // Latest value received while a FOLLOW_ME request was busy

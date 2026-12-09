@@ -32,7 +32,11 @@ class FakeAppliance : public Stream {
   uint8_t ownSensorRaw{90};
   bool mute{};                // drop requests to test timeouts
   uint8_t modeTemp{(MODE_COOL << 5) | 8};  // status byte 2: cool, 24 °C
-  uint8_t newTemp{};          // status byte 13: new-format setpoint (celsius - 12), 0 = absent
+  uint8_t newTemp{};
+  uint8_t display{};          // status byte 14, bits 4..6 (7 = off)
+  bool purifier{};
+  bool vaneMute{};            // ignore 0xB0 requests
+  std::vector<Bytes> vaneFrames;          // status byte 13: new-format setpoint (celsius - 12), 0 = absent
   unsigned followMeReports{};
 
   int available() override { return input.size(); }
@@ -63,7 +67,21 @@ class FakeAppliance : public Stream {
       reply(DEVICE_QUERY);
     } else if (type == DEVICE_QUERY && body[0] == 0x41) {
       reply(DEVICE_QUERY);
+    } else if (type == DEVICE_CONTROL && body[0] == 0xB0) {
+      vaneFrames.push_back(body);
+      if (vaneMute) return size;
+      // Echo each property as <id lo> <id hi> <result 0> <length> <value>.
+      Bytes rbody{0xB0, body[1]};
+      for (size_t pos = 2, n = 0; n < body[1]; ++n, pos += 4) {
+        const Bytes prop{body[pos], body[pos + 1], 0x00, body[pos + 2], body[pos + 3]};
+        rbody.insert(rbody.end(), prop.begin(), prop.end());
+      }
+      rbody.push_back(0x00);
+      rbody.push_back(crc8(rbody));
+      Frame frame(0xAC, 0x03, DEVICE_CONTROL, FrameData(rbody.data(), rbody.size()));
+      input.insert(input.end(), frame.data(), frame.data() + frame.size());
     } else if (type == DEVICE_CONTROL && body[0] == 0x40) {
+      purifier = body[9] & 0x20;
       followMe = body[8] & 0x80;
       if (!followMe) indoorRaw = ownSensorRaw;
       reply(DEVICE_CONTROL);
@@ -82,9 +100,11 @@ class FakeAppliance : public Stream {
     body[5] = 0x7F;
     body[7] = 0x30;
     body[8] = followMe ? 0x80 : 0x00;
+    body[9] = purifier ? 0x20 : 0x00;
     body[11] = indoorRaw;
     body[12] = 0xFF;
     body[13] = newTemp;
+    body[14] = display << 4;
     body.push_back(crc8(body));
     return body;
   }
@@ -296,6 +316,69 @@ static void testControlKeepsSetpoint() {
   assert(sets.size() == 1 && sets[0][18] == 24 - 12 && (sets[0][2] & 15) == 8);
 }
 
+// Display state from status byte 14 (dudanov/MideaUART#52).
+static void testDisplayStatus() {
+  Rig r;
+  assert(r.ac.getDisplayOn());
+  r.unit.display = 7;
+  r.run(2000);
+  assert(!r.ac.getDisplayOn());
+  r.unit.display = 0;
+  r.run(2000);
+  assert(r.ac.getDisplayOn());
+}
+
+// Purifier flag through the normal control path (feature of dudanov/MideaUART#53).
+static void testPurifier() {
+  Rig r;
+  assert(!r.ac.getPurifier());
+  r.ac.setPurifier(true);
+  r.run(2000);
+  auto sets = r.unit.setStatusFrames();
+  assert(sets.size() == 1 && (sets[0][9] & 0x20));
+  assert(r.unit.purifier && r.ac.getPurifier());
+  // Other controls keep the purifier on.
+  Control s;
+  s.swingMode = SWING_VERTICAL;
+  r.ac.control(s);
+  r.run(2000);
+  sets = r.unit.setStatusFrames();
+  assert(sets.size() == 2 && (sets[1][9] & 0x20));
+  // Already on: nothing to send. Then off.
+  r.ac.setPurifier(true);
+  r.run(2000);
+  assert(r.unit.setStatusFrames().size() == 2);
+  r.ac.setPurifier(false);
+  r.run(2000);
+  sets = r.unit.setStatusFrames();
+  assert(sets.size() == 3 && !(sets[2][9] & 0x20) && !r.ac.getPurifier());
+}
+
+// Fixed vane positions over 0xB0 (dudanov/MideaUART#42).
+static void testVaneAngle() {
+  Rig r;
+  r.ac.setVaneAngle(false, VANE_POS_3);
+  r.run(2000);
+  r.ac.setVaneAngle(true, VANE_POS_5);
+  r.run(2000);
+  assert(r.unit.vaneFrames.size() == 2);
+  const Bytes v = r.unit.vaneFrames[0], h = r.unit.vaneFrames[1];
+  const Bytes vHead{0xB0, 0x02, 0x1A, 0x00, 0x01, 0x00, 0x09, 0x00, 0x01, 50};
+  const Bytes hHead{0xB0, 0x02, 0x1A, 0x00, 0x01, 0x00, 0x0A, 0x00, 0x01, 100};
+  assert(Bytes(v.begin(), v.begin() + 10) == vHead && v.size() == 12);
+  assert(Bytes(h.begin(), h.begin() + 10) == hHead);
+  // Answered on the first attempt: no resends.
+  r.ac.setBeeper(true);
+  r.ac.setVaneAngle(false, VANE_POS_1);
+  r.run(2000);
+  assert(r.unit.vaneFrames.size() == 3 && r.unit.vaneFrames[2][5] == 1 && r.unit.vaneFrames[2][9] == 1);
+  // A status reply is not an answer: an unanswered request is resent, then dropped.
+  r.unit.vaneMute = true;
+  r.ac.setVaneAngle(false, VANE_POS_2);
+  r.run(10000);
+  assert(r.unit.vaneFrames.size() == 6);
+}
+
 int main() {
   testEncoding();
   testFrameLayout();
@@ -307,5 +390,8 @@ int main() {
   testRejectsBadValues();
   testControlKeepsAndClearsFlag();
   testControlKeepsSetpoint();
-  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept");
+  testDisplayStatus();
+  testPurifier();
+  testVaneAngle();
+  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept, display, purifier, vane angle");
 }

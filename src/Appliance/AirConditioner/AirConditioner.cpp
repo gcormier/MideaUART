@@ -54,6 +54,7 @@ void AirConditioner::control(const Control &control) {
     mergeOptional(this->m_pendingControl.fanMode, control.fanMode);
     mergeOptional(this->m_pendingControl.swingMode, control.swingMode);
     mergeOptional(this->m_pendingControl.followMe, control.followMe);
+    mergeOptional(this->m_pendingControl.purifier, control.purifier);
     this->m_hasPendingControl = true;
     LOG_D(TAG, "SET_STATUS(0x40) request in progress. Control deferred...");
     return;
@@ -94,6 +95,10 @@ void AirConditioner::control(const Control &control) {
   if (control.followMe.hasUpdate(this->m_followMe)) {
     hasUpdate = true;
     status.setFollowMe(control.followMe.value());
+  }
+  if (control.purifier.hasUpdate(this->m_purifier)) {
+    hasUpdate = true;
+    status.setPurifier(control.purifier.value());
   }
   if (control.targetTemp.hasUpdate(this->m_targetTemp)) {
     hasUpdate = true;
@@ -230,6 +235,34 @@ void AirConditioner::m_getStatus() {
   );
 }
 
+void AirConditioner::setVaneAngle(bool horizontal, VaneAngle angle) {
+  SetVaneAngleData data(horizontal, angle, this->m_beeper);
+  LOG_D(TAG, "Enqueuing a priority %s VANE_ANGLE(0xB0) request: %u...", horizontal ? "horizontal" : "vertical", angle);
+  this->m_queueRequestPriority(FrameType::DEVICE_CONTROL, std::move(data),
+    // onData: the reply lists each property as <id lo> <id hi> <result> <length> <value...>
+    [](FrameData data) -> ResponseStatus {
+      if (!data.hasID(0xB0) || data.size() < 2)
+        return ResponseStatus::RESPONSE_WRONG;
+      const uint8_t *p = data.data();
+      size_t pos = 2;
+      for (uint8_t n = 0; n < p[1] && pos + 4 <= data.size(); ++n) {
+        const uint16_t id = p[pos] | (p[pos + 1] << 8);
+        const uint8_t result = p[pos + 2];
+        const uint8_t len = p[pos + 3];
+        if (pos + 4 + len > data.size())
+          break;
+        const uint8_t value = len ? p[pos + 4] : 0;
+        if (result)
+          LOG_W(TAG, "VANE_ANGLE: property 0x%04X rejected (result %u).", id, result);
+        else
+          LOG_D(TAG, "VANE_ANGLE: property 0x%04X = %u.", id, value);
+        pos += 4 + len;
+      }
+      return ResponseStatus::RESPONSE_OK;
+    }
+  );
+}
+
 void AirConditioner::m_displayToggle() {
   DisplayToggleData data{};
   LOG_D(TAG, "Enqueuing a priority TOGGLE_LIGHT(0x41) request...");
@@ -310,6 +343,8 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   setProperty(this->m_indoorTemp, newStatus.getIndoorTemp(), hasUpdate);
   setProperty(this->m_outdoorTemp, newStatus.getOutdoorTemp(), hasUpdate);
   setProperty(this->m_followMe, newStatus.getFollowMe(), hasUpdate);
+  setProperty(this->m_displayOn, newStatus.getDisplayOn(), hasUpdate);
+  setProperty(this->m_purifier, newStatus.getPurifier(), hasUpdate);
   setProperty(this->m_indoorHumidity, newStatus.getHumiditySetpoint(), hasUpdate);
   if (hasUpdate)
     this->sendUpdate();
