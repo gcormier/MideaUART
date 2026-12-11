@@ -76,6 +76,14 @@ class AirConditioner : public ApplianceBase {
   void setVaneAngle(bool horizontal, VaneAngle angle);
   /// Diagnostic: sends a 0x41 0x21 0x01 <group> query and logs the raw reply as a warning.
   void queryGroup(uint8_t group);
+  /// Diagnostic: last reply to queryGroup() for groups 0x40..0x47, or nullptr. len gets its size.
+  const uint8_t *getGroupData(uint8_t group, uint8_t &len) const {
+    const uint8_t idx = group - 0x40;
+    if (idx >= 8 || this->m_groupLen[idx] == 0)
+      return nullptr;
+    len = this->m_groupLen[idx];
+    return this->m_groupData[idx];
+  }
   /// Switch Follow Me on or off with a SET_STATUS request.
   void setFollowMe(bool state) {
     Control control;
@@ -98,6 +106,8 @@ class AirConditioner : public ApplianceBase {
   float m_outdoorTemp{};
   float m_targetTemp{};
   float m_powerUsage{};
+  uint8_t m_groupData[8][32]{};
+  uint8_t m_groupLen[8]{};
   PowerFormat m_powerFormat{POWER_FORMAT_BCD};
   Mode m_mode{Mode::MODE_OFF};
   Preset m_preset{Preset::PRESET_NONE};

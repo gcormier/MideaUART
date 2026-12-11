@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include "Appliance/AirConditioner/AirConditioner.h"
 #include "Helpers/Timer.h"
 #include "Helpers/Log.h"
@@ -269,14 +270,20 @@ void AirConditioner::queryGroup(uint8_t group) {
   QueryGroupData data(group);
   LOG_D(TAG, "Enqueuing a diagnostic group 0x%02X query...", group);
   this->m_queueRequest(FrameType::DEVICE_QUERY, std::move(data),
-    [group](FrameData data) -> ResponseStatus {
+    [this, group](FrameData data) -> ResponseStatus {
       if (data.size() < 1 || data.data()[0] != 0xC1)
         return ResponseStatus::RESPONSE_WRONG;
+      const uint8_t idx = group - 0x40;
+      if (idx < 8) {
+        const uint8_t len = data.size() < 32 ? data.size() : 32;
+        memcpy(this->m_groupData[idx], data.data(), len);
+        this->m_groupLen[idx] = len;
+      }
       char hex[3 * 64 + 1] = {0};
       const size_t n = data.size() < 64 ? data.size() : 64;
       for (size_t i = 0; i < n; ++i)
         snprintf(hex + 3 * i, 4, "%02X ", data.data()[i]);
-      LOG_W(TAG, "DIAG group 0x%02X (%u bytes): %s", group, (unsigned) data.size(), hex);
+      LOG_D(TAG, "DIAG group 0x%02X (%u bytes): %s", group, (unsigned) data.size(), hex);
       return ResponseStatus::RESPONSE_OK;
     }
   );
