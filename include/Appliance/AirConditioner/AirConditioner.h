@@ -74,6 +74,8 @@ class AirConditioner : public ApplianceBase {
   /// Move the vertical (up/down) or horizontal (left/right) vane to a fixed position with an 0xB0
   /// property request. Only units with step-positioned vanes support it. Swing on that axis stops.
   void setVaneAngle(bool horizontal, VaneAngle angle);
+  /// Diagnostic: sends a 0x41 0x21 0x01 <group> query and logs the raw reply as a warning.
+  void queryGroup(uint8_t group);
   /// Switch Follow Me on or off with a SET_STATUS request.
   void setFollowMe(bool state) {
     Control control;

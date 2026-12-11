@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdio>
 #include "Appliance/AirConditioner/AirConditioner.h"
 #include "Helpers/Timer.h"
 #include "Helpers/Log.h"
@@ -259,6 +260,23 @@ void AirConditioner::setVaneAngle(bool horizontal, VaneAngle angle) {
           LOG_D(TAG, "VANE_ANGLE: property 0x%04X = %u.", id, value);
         pos += 4 + len;
       }
+      return ResponseStatus::RESPONSE_OK;
+    }
+  );
+}
+
+void AirConditioner::queryGroup(uint8_t group) {
+  QueryGroupData data(group);
+  LOG_D(TAG, "Enqueuing a diagnostic group 0x%02X query...", group);
+  this->m_queueRequest(FrameType::DEVICE_QUERY, std::move(data),
+    [group](FrameData data) -> ResponseStatus {
+      if (data.size() < 1 || data.data()[0] != 0xC1)
+        return ResponseStatus::RESPONSE_WRONG;
+      char hex[3 * 64 + 1] = {0};
+      const size_t n = data.size() < 64 ? data.size() : 64;
+      for (size_t i = 0; i < n; ++i)
+        snprintf(hex + 3 * i, 4, "%02X ", data.data()[i]);
+      LOG_W(TAG, "DIAG group 0x%02X (%u bytes): %s", group, (unsigned) data.size(), hex);
       return ResponseStatus::RESPONSE_OK;
     }
   );
