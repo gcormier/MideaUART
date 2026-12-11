@@ -73,6 +73,9 @@ void onStateChange() {
   ac.getSwingMode();
   ac.getFanMode();
   ac.getFollowMe();  // true while the appliance uses the reported temperature
+  // Run data, if enabled with ac.setTelemetryEnabled(true) before setup(); NAN until read
+  ac.getTelemetry().compressorFreq;   // Hz
+  ac.getTelemetry().outdoorCoilTemp;  // °C
 }
 
 void setup() {

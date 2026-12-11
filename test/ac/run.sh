@@ -7,7 +7,9 @@ flags=(-std=c++17 -Wall -Wextra -Wno-unused-parameter)
 if [[ "${SANITIZE:-0}" == 1 ]]; then
   flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fi
-"${CXX:-c++}" "${flags[@]}" -Itest/parser/stubs -Iinclude \
-  test/ac/follow_me_test.cpp src/Helpers/*.cpp src/Frame/*.cpp \
-  src/Appliance/ApplianceBase.cpp src/Appliance/AirConditioner/*.cpp -o "$test_build/ac-test"
-"$test_build/ac-test"
+for test in follow_me telemetry; do
+  "${CXX:-c++}" "${flags[@]}" -Itest/parser/stubs -Iinclude \
+    "test/ac/${test}_test.cpp" src/Helpers/*.cpp src/Frame/*.cpp \
+    src/Appliance/ApplianceBase.cpp src/Appliance/AirConditioner/*.cpp -o "$test_build/$test-test"
+  "$test_build/$test-test"
+done

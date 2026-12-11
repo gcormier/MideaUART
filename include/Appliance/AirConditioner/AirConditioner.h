@@ -3,6 +3,7 @@
 #include "Appliance/ApplianceBase.h"
 #include "Appliance/AirConditioner/Capabilities.h"
 #include "Appliance/AirConditioner/StatusData.h"
+#include "Appliance/AirConditioner/Telemetry.h"
 #include "Helpers/Helpers.h"
 
 namespace dudanov {
@@ -74,6 +75,11 @@ class AirConditioner : public ApplianceBase {
   /// Move the vertical (up/down) or horizontal (left/right) vane to a fixed position with an 0xB0
   /// property request. Only units with step-positioned vanes support it. Swing on that axis stops.
   void setVaneAngle(bool horizontal, VaneAngle angle);
+  /// Query run data (compressor, coil and discharge temperatures, fan speeds) every 30 s with
+  /// 0xC1 group requests. Off by default: call before setup().
+  void setTelemetryEnabled(bool enabled) { this->m_telemetryEnabled = enabled; }
+  /// Latest run data. Fields stay NAN until the unit answers.
+  const Telemetry &getTelemetry() const { return this->m_telemetry; }
   /// Switch Follow Me on or off with a SET_STATUS request.
   void setFollowMe(bool state) {
     Control control;
@@ -82,6 +88,7 @@ class AirConditioner : public ApplianceBase {
   }
  protected:
   void m_getPowerUsage();
+  void m_getTelemetry(uint8_t group);
   void m_getCapabilities();
   void m_getStatus();
   void m_setStatus(StatusData status);
@@ -91,6 +98,9 @@ class AirConditioner : public ApplianceBase {
   ResponseStatus m_readStatus(FrameData data);
   Capabilities m_capabilities{};
   Timer m_powerUsageTimer;
+  Timer m_telemetryTimer;
+  Telemetry m_telemetry{};
+  bool m_telemetryEnabled{};
   float m_indoorHumidity{};
   float m_indoorTemp{};
   float m_outdoorTemp{};

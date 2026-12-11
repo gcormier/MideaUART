@@ -191,6 +191,15 @@ class QueryPowerData : public FrameData {
                                 0x00, 0x04, FrameData::m_getID()}) { this->appendCRC(); }
 };
 
+/// 0xC1 group query: 41 21 01 <group>, the same layout as QueryPowerData (group 0x44).
+class QueryGroupData : public FrameData {
+ public:
+  explicit QueryGroupData(uint8_t group)
+      : FrameData({0x41, 0x21, 0x01, group, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                   0x00, 0x04, FrameData::m_getID()}) { this->appendCRC(); }
+};
+
 /// Sets two 0xB0 properties: the prompt tone (0x001A) and a vane angle, vertical (0x0009) or
 /// horizontal (0x000A). Each property is <id lo> <id hi> <length> <value>.
 /// Layout from dudanov/MideaUART#42; property ids as in midea-msmart and midea_ac_lan.
