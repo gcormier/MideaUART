@@ -34,6 +34,7 @@ class FakeAppliance : public Stream {
   uint8_t modeTemp{(MODE_COOL << 5) | 8};  // status byte 2: cool, 24 °C
   uint8_t newTemp{};
   uint8_t display{};          // status byte 14, bits 4..6 (7 = off)
+  uint8_t outdoorRaw{0xFF};   // status byte 12 (0xFF = no reading)
   bool purifier{};
   bool vaneMute{};            // ignore 0xB0 requests
   std::vector<Bytes> vaneFrames;          // status byte 13: new-format setpoint (celsius - 12), 0 = absent
@@ -102,7 +103,7 @@ class FakeAppliance : public Stream {
     body[8] = followMe ? 0x80 : 0x00;
     body[9] = purifier ? 0x20 : 0x00;
     body[11] = indoorRaw;
-    body[12] = 0xFF;
+    body[12] = outdoorRaw;
     body[13] = newTemp;
     body[14] = display << 4;
     body.push_back(crc8(body));
@@ -328,6 +329,19 @@ static void testDisplayStatus() {
   assert(r.ac.getDisplayOn());
 }
 
+// 0xFF in the outdoor temperature byte is "no reading", not 102.5 °C.
+static void testOutdoorTempMissing() {
+  Rig r;
+  r.run(2000);
+  assert(std::isnan(r.ac.getOutdoorTemp()));
+  r.unit.outdoorRaw = 0x35;  // (53 - 50) / 2 = 1.5 °C
+  r.run(2000);
+  assert(r.ac.getOutdoorTemp() == 1.5F);
+  r.unit.outdoorRaw = 0xFF;
+  r.run(2000);
+  assert(std::isnan(r.ac.getOutdoorTemp()));
+}
+
 // Purifier flag through the normal control path (feature of dudanov/MideaUART#53).
 static void testPurifier() {
   Rig r;
@@ -391,7 +405,8 @@ int main() {
   testControlKeepsAndClearsFlag();
   testControlKeepsSetpoint();
   testDisplayStatus();
+  testOutdoorTempMissing();
   testPurifier();
   testVaneAngle();
-  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept, display, purifier, vane angle");
+  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept, display, outdoor temp missing, purifier, vane angle");
 }

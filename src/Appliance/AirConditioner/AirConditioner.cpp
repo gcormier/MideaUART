@@ -1,3 +1,4 @@
+#include <cmath>
 #include "Appliance/AirConditioner/AirConditioner.h"
 #include "Helpers/Timer.h"
 #include "Helpers/Log.h"
@@ -311,6 +312,16 @@ void AirConditioner::m_sendFollowMe(uint8_t encodedTemp) {
 
 template<typename T>
 void setProperty(T &property, const T &value, bool &update) {
+  if (property != value) {
+    property = value;
+    update = true;
+  }
+}
+
+// NAN means "no reading": two NANs are equal here, so a missing value is not an update every time.
+void setProperty(float &property, const float &value, bool &update) {
+  if (std::isnan(property) && std::isnan(value))
+    return;
   if (property != value) {
     property = value;
     update = true;

@@ -52,7 +52,12 @@ static float getTemp(int integer, int decimal, bool fahrenheits) {
   return static_cast<float>(integer) * 0.5F;
 }
 float StatusData::getIndoorTemp() const { return getTemp(this->m_getValue(11), this->m_getValue(15, 15), this->isFahrenheits()); }
-float StatusData::getOutdoorTemp() const { return getTemp(this->m_getValue(12), this->m_getValue(15, 15, 4), this->isFahrenheits()); }
+float StatusData::getOutdoorTemp() const {
+  // 0xFF: no reading, e.g. while the outdoor unit is shut down with the unit off
+  if (this->m_getValue(12) == 0xFF)
+    return NAN;
+  return getTemp(this->m_getValue(12), this->m_getValue(15, 15, 4), this->isFahrenheits());
+}
 float StatusData::getHumiditySetpoint() const { return static_cast<float>(this->m_getValue(19, 127)); }
 
 Mode StatusData::getMode() const { return this->m_getPower() ? this->getRawMode() : Mode::MODE_OFF; }
