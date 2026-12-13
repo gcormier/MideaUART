@@ -17,7 +17,7 @@ struct Control {
   Optional<FanMode> fanMode{};
   Optional<SwingMode> swingMode{};
   /// Follow Me flag in SET_STATUS. Normally only used to switch Follow Me off early:
-  /// setFollowMeTemp() turns it on by itself.
+  /// setFollowMeTemp() turns it on by itself. false also stops the periodic reports.
   Optional<bool> followMe{};
   /// Air purifier (ionizer) flag in SET_STATUS. Units without one ignore it.
   Optional<bool> purifier{};
@@ -37,6 +37,7 @@ class AirConditioner : public ApplianceBase {
   AirConditioner() : ApplianceBase(AIR_CONDITIONER) {}
   void m_setup() override;
   void m_onIdle() override { this->m_getStatus(); }
+  void m_loop() override { this->m_followMeService(); }
   void control(const Control &control);
   void setPowerState(bool state);
   bool getPowerState() const { return this->m_mode != Mode::MODE_OFF; }
@@ -54,11 +55,18 @@ class AirConditioner : public ApplianceBase {
   Preset getPreset() const { return this->m_preset; }
   const Capabilities &getCapabilities() const { return this->m_capabilities; }
   void displayToggle() { this->m_displayToggle(); }
-  /// Report an external room temperature in °C ("Follow Me"). The appliance falls back to its own
-  /// sensor about 7 minutes after the last report, so call this periodically (every minute or so).
-  /// Returns false if the value cannot be encoded. While a report is in flight, newer values replace
-  /// the pending one, so calling it often does not grow the request queue.
+  /// Report an external room temperature in °C ("Follow Me"). The value is kept and reported again
+  /// every FOLLOW_ME_INTERVAL_MS, since the appliance falls back to its own sensor about 7 minutes
+  /// after the last report: a sensor that holds a steady value need not call this again. A changed
+  /// value goes out at once, then at most every FOLLOW_ME_MIN_GAP_MS. If the appliance drops Follow Me
+  /// while a value is kept, it is switched on again with SET_STATUS (at once if the appliance had
+  /// taken it, else every FOLLOW_ME_INTERVAL_MS). NaN or infinity means no sensor: the reports stop
+  /// and Follow Me is switched off. Returns false if the value cannot be encoded.
   bool setFollowMeTemp(float celsius);
+  /// Period of the repeated Follow Me report and of the SET_STATUS retry on units that do not keep it.
+  static constexpr uint32_t FOLLOW_ME_INTERVAL_MS = 180000;
+  /// Minimum time between reports of a changed value.
+  static constexpr uint32_t FOLLOW_ME_MIN_GAP_MS = 15000;
   /// Follow Me flag as last reported by the appliance.
   bool getFollowMe() const { return this->m_followMe; }
   /// Display (front panel) state from the status reply: false when the unit reports it off.
@@ -74,7 +82,8 @@ class AirConditioner : public ApplianceBase {
   /// Move the vertical (up/down) or horizontal (left/right) vane to a fixed position with an 0xB0
   /// property request. Only units with step-positioned vanes support it. Swing on that axis stops.
   void setVaneAngle(bool horizontal, VaneAngle angle);
-  /// Switch Follow Me on or off with a SET_STATUS request.
+  /// Switch Follow Me on or off with a SET_STATUS request. Off also stops the periodic reports
+  /// until the next setFollowMeTemp().
   void setFollowMe(bool state) {
     Control control;
     control.followMe = state;
@@ -88,6 +97,8 @@ class AirConditioner : public ApplianceBase {
   void m_processPendingControl();
   void m_displayToggle();
   void m_sendFollowMe(uint8_t encodedTemp);
+  void m_followMeService();
+  void m_stopFollowMe();
   ResponseStatus m_readStatus(FrameData data);
   Capabilities m_capabilities{};
   Timer m_powerUsageTimer;
@@ -112,8 +123,22 @@ class AirConditioner : public ApplianceBase {
   bool m_purifier{};
   // A FOLLOW_ME request is queued or in flight
   bool m_followMeBusy{};
-  // Latest value received while a FOLLOW_ME request was busy
-  Optional<uint8_t> m_followMePending{};
+  // External temperature to report (encoded); empty when Follow Me is not wanted
+  Optional<uint8_t> m_followMeTemp{};
+  // Last reported value and when it was queued
+  Optional<uint8_t> m_followMeSent{};
+  TimerTick m_followMeSentAt{};
+  // A report must go out at the next chance (right after the flag was set)
+  bool m_followMeDue{};
+  // A report was answered: the appliance status says whether it took Follow Me
+  bool m_followMeAnswered{};
+  // The appliance reported Follow Me on since the flag was last sent
+  bool m_followMeConfirmed{};
+  // The appliance dropped Follow Me after taking it: set the flag again at once
+  bool m_followMeDropped{};
+  // SET_STATUS with the flag was sent, and when
+  bool m_followMeFlagSent{};
+  TimerTick m_followMeFlagAt{};
 };
 
 }  // namespace ac

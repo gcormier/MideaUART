@@ -38,6 +38,8 @@ class FakeAppliance : public Stream {
   bool vaneMute{};            // ignore 0xB0 requests
   std::vector<Bytes> vaneFrames;          // status byte 13: new-format setpoint (celsius - 12), 0 = absent
   unsigned followMeReports{};
+  bool ignoresFollowMe{};
+  bool power{true};     // a unit that never keeps Follow Me on
 
   int available() override { return input.size(); }
   int read() override {
@@ -62,7 +64,7 @@ class FakeAppliance : public Stream {
     if (mute) return size;
     if (type == DEVICE_QUERY && body[0] == 0x41 && body[4] == 0x01 && (body[1] & 0x21) == 0x21) {
       ++followMeReports;
-      followMe = true;
+      followMe = !ignoresFollowMe;
       if (body[5] != 0xFF) indoorRaw = body[5];
       reply(DEVICE_QUERY);
     } else if (type == DEVICE_QUERY && body[0] == 0x41) {
@@ -82,7 +84,8 @@ class FakeAppliance : public Stream {
       input.insert(input.end(), frame.data(), frame.data() + frame.size());
     } else if (type == DEVICE_CONTROL && body[0] == 0x40) {
       purifier = body[9] & 0x20;
-      followMe = body[8] & 0x80;
+      power = body[1] & 0x01;
+      followMe = (body[8] & 0x80) && !ignoresFollowMe;
       if (!followMe) indoorRaw = ownSensorRaw;
       reply(DEVICE_CONTROL);
     }
@@ -93,7 +96,7 @@ class FakeAppliance : public Stream {
   Bytes status() const {
     Bytes body(22, 0);
     body[0] = 0xC0;
-    body[1] = 0x01;                 // power on
+    body[1] = power ? 0x01 : 0x00;
     body[2] = modeTemp;
     body[3] = FAN_AUTO;
     body[4] = 0x7F;
@@ -224,18 +227,131 @@ static void testBeeper() {
 
 static void testCoalescing() {
   Rig r;
-  // Many reports while one is pending: the first is queued, only the newest of the rest is kept.
+  // Many reports at once: the first goes out, only the newest of the rest is kept and goes out
+  // once the minimum gap has passed.
   for (int i = 0; i < 20; ++i) r.ac.setFollowMeTemp(18.0F + i * 0.5F);
   r.run(10000);
+  assert(r.unit.followMeFrames().size() == 1);
+  r.run(6000);
   const auto frames = r.unit.followMeFrames();
   assert(frames.size() == 2);
   assert(frames[0][5] == 86);   // 18.0 °C
   assert(frames[1][5] == 105);  // 27.5 °C
   assert(r.ac.getIndoorTemp() == 27.5F);
-  // Idle again: the next report goes out by itself.
+  // Gap passed: the next change goes out at once.
+  r.run(15000);
   r.ac.setFollowMeTemp(22);
   r.run(3000);
   assert(r.unit.followMeFrames().size() == 3);
+}
+
+// A sensor that holds a steady value is not reported again by the caller: the library repeats it
+// before the appliance falls back to its own sensor.
+static void testSteadyValueRepeated() {
+  Rig r;
+  r.ac.setFollowMeTemp(20);
+  r.run(2000);
+  assert(r.unit.followMeFrames().size() == 1);
+  // Same value again: nothing new.
+  r.ac.setFollowMeTemp(20);
+  r.run(170000);
+  assert(r.unit.followMeFrames().size() == 1);
+  r.run(12000);  // past 180 s after the first report
+  auto frames = r.unit.followMeFrames();
+  assert(frames.size() == 2 && frames[1][5] == 90);
+  r.run(181000);
+  frames = r.unit.followMeFrames();
+  assert(frames.size() == 3 && frames[2][5] == 90);
+  assert(r.ac.getFollowMe());
+  // The appliance kept Follow Me: no SET_STATUS was needed.
+  assert(r.unit.setStatusFrames().empty());
+}
+
+static void testMinGap() {
+  Rig r;
+  r.ac.setFollowMeTemp(20);
+  r.run(5000);
+  r.ac.setFollowMeTemp(21);
+  r.run(9000);  // 14 s after the first report
+  assert(r.unit.followMeFrames().size() == 1);
+  r.run(1500);
+  const auto frames = r.unit.followMeFrames();
+  assert(frames.size() == 2 && frames[1][5] == 92);
+}
+
+// The appliance drops Follow Me after taking it (remote, or its own timeout): the flag is set again
+// at once with SET_STATUS, and the temperature follows.
+static void testFlagReasserted() {
+  Rig r;
+  r.ac.setFollowMeTemp(23);
+  r.run(2000);
+  assert(r.ac.getFollowMe());
+  r.unit.followMe = false;
+  r.unit.indoorRaw = r.unit.ownSensorRaw;
+  r.run(3000);
+  const auto sets = r.unit.setStatusFrames();
+  assert(sets.size() == 1 && (sets[0][8] & 0x80));
+  const auto frames = r.unit.followMeFrames();
+  assert(frames.size() == 2 && frames[1][5] == 96);
+  assert(r.ac.getFollowMe() && r.ac.getIndoorTemp() == 23.0F);
+}
+
+// A unit that never keeps Follow Me gets the flag right after the first answered report, then only
+// every interval.
+static void testFlagRetryInterval() {
+  Rig r;
+  r.unit.ignoresFollowMe = true;
+  r.ac.setFollowMeTemp(23);
+  r.run(3000);
+  assert(r.unit.setStatusFrames().size() == 1);
+  r.run(170000);
+  assert(r.unit.setStatusFrames().size() == 1);
+  r.run(12000);
+  assert(r.unit.setStatusFrames().size() == 2);
+}
+
+// No flag while the appliance is off.
+static void testNoFlagWhileOff() {
+  Rig r;
+  r.unit.ignoresFollowMe = true;
+  r.ac.setPowerState(false);
+  r.run(2000);
+  assert(!r.ac.getPowerState());
+  const size_t before = r.unit.setStatusFrames().size();
+  r.ac.setFollowMeTemp(23);
+  r.run(200000);
+  assert(r.unit.setStatusFrames().size() == before);
+  assert(r.unit.followMeFrames().size() == 2);  // the reports go on
+}
+
+// NaN or infinity: no sensor. The reports stop and Follow Me is switched off.
+static void testNanStops() {
+  Rig r;
+  r.ac.setFollowMeTemp(23);
+  r.run(2000);
+  assert(r.ac.getFollowMe());
+  assert(!r.ac.setFollowMeTemp(NAN));
+  r.run(2000);
+  auto sets = r.unit.setStatusFrames();
+  assert(sets.size() == 1 && !(sets[0][8] & 0x80));
+  assert(!r.ac.getFollowMe() && r.ac.getIndoorTemp() == 20.0F);
+  r.run(400000);
+  assert(r.unit.followMeFrames().size() == 1 && r.unit.setStatusFrames().size() == 1);
+  // A value again starts over.
+  assert(r.ac.setFollowMeTemp(22));
+  r.run(2000);
+  assert(r.unit.followMeFrames().size() == 2 && r.ac.getFollowMe());
+}
+
+// setFollowMe(false) stops the reports too, or the next one would switch Follow Me on again.
+static void testOffStopsReports() {
+  Rig r;
+  r.ac.setFollowMeTemp(23);
+  r.run(2000);
+  r.ac.setFollowMe(false);
+  r.run(400000);
+  assert(r.unit.followMeFrames().size() == 1);
+  assert(r.unit.setStatusFrames().size() == 1 && !r.ac.getFollowMe());
 }
 
 static void testTimeoutRecovers() {
@@ -247,7 +363,7 @@ static void testTimeoutRecovers() {
   assert(attempts == 3);
   r.unit.mute = false;
   r.ac.setFollowMeTemp(26);
-  r.run(3000);
+  r.run(6000);  // the minimum gap since the first attempt
   const auto frames = r.unit.followMeFrames();
   assert(frames.size() == attempts + 1 && frames.back()[5] == 102);
   assert(r.ac.getFollowMe() && r.ac.getIndoorTemp() == 26.0F);
@@ -386,6 +502,13 @@ int main() {
   testReportUpdatesState();
   testBeeper();
   testCoalescing();
+  testSteadyValueRepeated();
+  testMinGap();
+  testFlagReasserted();
+  testFlagRetryInterval();
+  testNoFlagWhileOff();
+  testNanStops();
+  testOffStopsReports();
   testTimeoutRecovers();
   testRejectsBadValues();
   testControlKeepsAndClearsFlag();
@@ -393,5 +516,5 @@ int main() {
   testDisplayStatus();
   testPurifier();
   testVaneAngle();
-  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, timeout, control flag, setpoint kept, display, purifier, vane angle");
+  puts("PASS: Follow Me encoding, frame layout, status flag, state update, beeper, coalescing, repeat, min gap, flag reassert, flag retry, off, NaN stop, off stop, timeout, control flag, setpoint kept, display, purifier, vane angle");
 }

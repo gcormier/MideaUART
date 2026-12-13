@@ -1,4 +1,5 @@
 #include "Appliance/AirConditioner/AirConditioner.h"
+#include <cmath>
 #include "Helpers/Timer.h"
 #include "Helpers/Log.h"
 
@@ -45,6 +46,9 @@ static void mergeOptional(Optional<T> &dst, const Optional<T> &src) {
 }
 
 void AirConditioner::control(const Control &control) {
+  // Switching Follow Me off ends the periodic reports, or they would switch it on again.
+  if (control.followMe.hasValue() && !control.followMe.value())
+    this->m_stopFollowMe();
   if (this->m_sendControl) {
     // A SET_STATUS request is in flight: defer this control until it completes.
     // Newer field values override older pending ones.
@@ -273,38 +277,89 @@ void AirConditioner::m_displayToggle() {
 }
 
 bool AirConditioner::setFollowMeTemp(float celsius) {
+  if (!std::isfinite(celsius)) {
+    // No sensor value: stop rather than keep reporting a stale one.
+    if (this->m_followMeTemp.hasValue())
+      LOG_I(TAG, "Follow Me temperature unavailable. Follow Me stopped.");
+    this->m_stopFollowMe();
+    if (this->m_followMe) {
+      Control control;
+      control.followMe = false;
+      this->control(control);
+    }
+    return false;
+  }
   uint8_t encoded;
   if (!FollowMeData::encodeTemp(celsius, encoded)) {
     LOG_W(TAG, "Follow Me temperature cannot be encoded, not sent.");
     return false;
   }
-  if (this->m_followMeBusy) {
-    // Keep only the newest value; it is sent when the current request completes.
-    this->m_followMePending = encoded;
-    return true;
-  }
-  this->m_sendFollowMe(encoded);
+  this->m_followMeTemp = encoded;
+  this->m_followMeService();
   return true;
+}
+
+void AirConditioner::m_stopFollowMe() {
+  this->m_followMeTemp.clear();
+  this->m_followMeSent.clear();
+  this->m_followMeDue = false;
+  this->m_followMeAnswered = false;
+  this->m_followMeConfirmed = false;
+  this->m_followMeDropped = false;
+  this->m_followMeFlagSent = false;
+}
+
+static bool passed(TimerTick now, TimerTick since, uint32_t ms) { return now - since >= ms; }
+
+void AirConditioner::m_followMeService() {
+  if (!this->m_followMeTemp.hasValue() || this->m_followMeBusy)
+    return;
+  const TimerTick now = TimerManager::ms();
+  // The flag: once the appliance answered a report without taking Follow Me, at once when it
+  // dropped Follow Me after taking it, else every interval, so a unit that never keeps it is
+  // not sent SET_STATUS over and over. Not while the appliance is off: units may clear the flag then.
+  if (this->m_followMeAnswered && !this->m_followMe && !this->m_sendControl && this->m_mode != Mode::MODE_OFF &&
+      (!this->m_followMeFlagSent || this->m_followMeDropped ||
+       passed(now, this->m_followMeFlagAt, FOLLOW_ME_INTERVAL_MS))) {
+    LOG_D(TAG, "Appliance has Follow Me off. Setting the flag...");
+    this->m_followMeFlagSent = true;
+    this->m_followMeFlagAt = now;
+    this->m_followMeDropped = false;
+    this->m_followMeConfirmed = false;
+    this->m_followMeDue = true;
+    Control control;
+    control.followMe = true;
+    this->control(control);
+  }
+  const uint8_t value = this->m_followMeTemp.value();
+  const bool first = !this->m_followMeSent.hasValue();
+  const bool changed = !first && value != this->m_followMeSent.value() &&
+                       passed(now, this->m_followMeSentAt, FOLLOW_ME_MIN_GAP_MS);
+  if (!this->m_followMeDue && !first && !changed &&
+      !passed(now, this->m_followMeSentAt, FOLLOW_ME_INTERVAL_MS))
+    return;
+  this->m_followMeDue = false;
+  this->m_followMeSent = value;
+  this->m_followMeSentAt = now;
+  this->m_sendFollowMe(value);
 }
 
 void AirConditioner::m_sendFollowMe(uint8_t encodedTemp) {
   this->m_followMeBusy = true;
-  this->m_followMePending.clear();
-  auto onDone = [this]() {
-    this->m_followMeBusy = false;
-    if (this->m_followMePending.hasValue())
-      this->m_sendFollowMe(this->m_followMePending.value());
-  };
   LOG_D(TAG, "Enqueuing a FOLLOW_ME(0x41) request...");
   this->m_queueRequest(FrameType::DEVICE_QUERY, FollowMeData(encodedTemp, this->m_beeper),
     // onData
     std::bind(&AirConditioner::m_readStatus, this, std::placeholders::_1),
     // onSuccess
-    onDone,
+    [this]() {
+      this->m_followMeBusy = false;
+      if (this->m_followMeTemp.hasValue())
+        this->m_followMeAnswered = true;
+    },
     // onError
-    [this, onDone]() {
+    [this]() {
       LOG_W(TAG, "FOLLOW_ME(0x41) request failed...");
-      onDone();
+      this->m_followMeBusy = false;
     }
   );
 }
@@ -343,6 +398,15 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   setProperty(this->m_indoorTemp, newStatus.getIndoorTemp(), hasUpdate);
   setProperty(this->m_outdoorTemp, newStatus.getOutdoorTemp(), hasUpdate);
   setProperty(this->m_followMe, newStatus.getFollowMe(), hasUpdate);
+  if (this->m_followMeTemp.hasValue()) {
+    if (this->m_followMe) {
+      this->m_followMeConfirmed = true;
+    } else if (this->m_followMeConfirmed) {
+      LOG_W(TAG, "Appliance dropped Follow Me.");
+      this->m_followMeConfirmed = false;
+      this->m_followMeDropped = true;
+    }
+  }
   setProperty(this->m_displayOn, newStatus.getDisplayOn(), hasUpdate);
   setProperty(this->m_purifier, newStatus.getPurifier(), hasUpdate);
   setProperty(this->m_indoorHumidity, newStatus.getHumiditySetpoint(), hasUpdate);
