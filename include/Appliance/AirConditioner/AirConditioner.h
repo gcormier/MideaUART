@@ -56,7 +56,7 @@ class AirConditioner : public ApplianceBase {
   const Capabilities &getCapabilities() const { return this->m_capabilities; }
   void displayToggle() { this->m_displayToggle(); }
   /// Report an external room temperature in °C ("Follow Me"). The value is kept and reported again
-  /// every FOLLOW_ME_INTERVAL_MS, since the appliance falls back to its own sensor about 7 minutes
+  /// every FOLLOW_ME_INTERVAL_MS, without the beeper, since the appliance falls back to its own sensor about 7 minutes
   /// after the last report: a sensor that holds a steady value need not call this again. A changed
   /// value goes out at once, then at most every FOLLOW_ME_MIN_GAP_MS. If the appliance drops Follow Me
   /// while a value is kept, it is switched on again with SET_STATUS (at once if the appliance had
@@ -96,7 +96,7 @@ class AirConditioner : public ApplianceBase {
   void m_setStatus(StatusData status);
   void m_processPendingControl();
   void m_displayToggle();
-  void m_sendFollowMe(uint8_t encodedTemp);
+  void m_sendFollowMe(uint8_t encodedTemp, bool beeper);
   void m_followMeService();
   void m_stopFollowMe();
   ResponseStatus m_readStatus(FrameData data);

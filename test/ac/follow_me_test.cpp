@@ -223,6 +223,15 @@ static void testBeeper() {
   r.ac.setFollowMeTemp(21);
   r.run(2000);
   assert(r.unit.followMeFrames().at(0)[1] == 0x61);
+  // The periodic repeat of an unchanged value is quiet.
+  r.run(182000);
+  auto frames = r.unit.followMeFrames();
+  assert(frames.size() == 2 && frames[1][1] == 0x21 && frames[1][5] == 92);
+  // A new value follows the beeper setting again.
+  r.ac.setFollowMeTemp(22);
+  r.run(16000);
+  frames = r.unit.followMeFrames();
+  assert(frames.size() == 3 && frames[2][1] == 0x61);
 }
 
 static void testCoalescing() {
