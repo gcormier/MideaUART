@@ -58,9 +58,9 @@ static inline void changeAuto25() {
 }
 
 // Example how can report the room temperature from another sensor ("Follow Me", no IR needed).
-// Call it whenever the sensor changes. The library keeps the value and reports it again every
-// 3 minutes (the appliance falls back to its own sensor about 7 minutes after the last report),
-// so a sensor that holds a steady value keeps Follow Me alive. Changes go out at most every 15 s.
+// Call it whenever the sensor changes. The library keeps the value and reports it again, without
+// the beeper, every 3 minutes (the appliance falls back to its own sensor about 7 minutes after
+// the last report), so a sensor that holds a steady value keeps Follow Me alive. Changes go out at most every 15 s.
 // If the appliance drops Follow Me, the library switches it on again. Pass NAN when the sensor
 // is unavailable, or call ac.setFollowMe(false), to stop the reports and end Follow Me.
 static inline void reportRoomTemp(float celsius) {

@@ -377,16 +377,18 @@ void AirConditioner::m_followMeService() {
   if (!this->m_followMeDue && !first && !changed &&
       !passed(now, this->m_followMeSentAt, FOLLOW_ME_INTERVAL_MS))
     return;
+  // A repeat of an unchanged value is never heard: only new values follow the beeper setting.
+  const bool beeper = this->m_beeper && (first || changed || this->m_followMeDue);
   this->m_followMeDue = false;
   this->m_followMeSent = value;
   this->m_followMeSentAt = now;
-  this->m_sendFollowMe(value);
+  this->m_sendFollowMe(value, beeper);
 }
 
-void AirConditioner::m_sendFollowMe(uint8_t encodedTemp) {
+void AirConditioner::m_sendFollowMe(uint8_t encodedTemp, bool beeper) {
   this->m_followMeBusy = true;
   LOG_D(TAG, "Enqueuing a FOLLOW_ME(0x41) request...");
-  this->m_queueRequest(FrameType::DEVICE_QUERY, FollowMeData(encodedTemp, this->m_beeper),
+  this->m_queueRequest(FrameType::DEVICE_QUERY, FollowMeData(encodedTemp, beeper),
     // onData
     std::bind(&AirConditioner::m_readStatus, this, std::placeholders::_1),
     // onSuccess
