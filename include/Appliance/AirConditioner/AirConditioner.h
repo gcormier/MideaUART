@@ -74,6 +74,10 @@ class AirConditioner : public ApplianceBase {
   bool getDisplayOn() const { return this->m_displayOn; }
   /// Air purifier (ionizer) flag as last reported by the appliance.
   bool getPurifier() const { return this->m_purifier; }
+  /// Error code from the status reply (byte 16): 0 when no fault is reported.
+  uint8_t getErrorCode() const { return this->m_errorCode; }
+  /// Filter full (dust) flag from the status reply (byte 13, bit 5).
+  bool getFilterFull() const { return this->m_filterFull; }
   /// Switch the air purifier on or off with a SET_STATUS request.
   void setPurifier(bool state) {
     Control control;
@@ -97,7 +101,8 @@ class AirConditioner : public ApplianceBase {
   }
  protected:
   void m_getPowerUsage();
-  void m_getTelemetry(uint8_t group);
+  void m_getTelemetry(size_t index);
+  void m_telemetryMiss(size_t index);
   void m_getCapabilities();
   void m_getStatus();
   void m_setStatus(StatusData status);
@@ -112,6 +117,8 @@ class AirConditioner : public ApplianceBase {
   Timer m_telemetryTimer;
   Telemetry m_telemetry{};
   bool m_telemetryEnabled{};
+  // Replies in a row that were missing or of another group, per TELEMETRY_GROUPS entry
+  uint8_t m_telemetryMisses[sizeof(TELEMETRY_GROUPS)]{};
   float m_indoorHumidity{};
   float m_indoorTemp{};
   float m_outdoorTemp{};
@@ -131,6 +138,8 @@ class AirConditioner : public ApplianceBase {
   bool m_followMe{};
   bool m_displayOn{true};
   bool m_purifier{};
+  uint8_t m_errorCode{};
+  bool m_filterFull{};
   // A FOLLOW_ME request is queued or in flight
   bool m_followMeBusy{};
   // External temperature to report (encoded); empty when Follow Me is not wanted

@@ -26,8 +26,9 @@ void AirConditioner::m_setup() {
   this->m_timerManager.registerTimer(this->m_telemetryTimer);
   this->m_telemetryTimer.setCallback([this](Timer *timer) {
     timer->reset();
-    for (uint8_t group : TELEMETRY_GROUPS)
-      this->m_getTelemetry(group);
+    for (size_t i = 0; i < sizeof(TELEMETRY_GROUPS); ++i)
+      if (i < TELEMETRY_CORE_GROUPS || this->m_telemetryMisses[i] < TELEMETRY_MAX_MISSES)
+        this->m_getTelemetry(i);
   });
   this->m_telemetryTimer.start(30000);
 }
@@ -217,12 +218,21 @@ void AirConditioner::m_getPowerUsage() {
 static bool sameFloat(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
 
 static bool sameTelemetry(const Telemetry &a, const Telemetry &b) {
-  return sameFloat(a.compressorFreq, b.compressorFreq) &&
-         sameFloat(a.compressorTargetFreq, b.compressorTargetFreq) &&
-         sameFloat(a.supplyVoltage, b.supplyVoltage) && sameFloat(a.indoorCoilTemp, b.indoorCoilTemp) &&
-         sameFloat(a.outdoorCoilTemp, b.outdoorCoilTemp) && sameFloat(a.dischargeTemp, b.dischargeTemp) &&
-         sameFloat(a.indoorFanSpeed, b.indoorFanSpeed) && sameFloat(a.outdoorFanSpeed, b.outdoorFanSpeed) &&
-         sameFloat(a.defrostPhase, b.defrostPhase);
+  const float Telemetry::*fields[] = {
+      &Telemetry::poweredHours,         &Telemetry::compressorTotalHours, &Telemetry::compressorRunHours,
+      &Telemetry::compressorFreq,       &Telemetry::compressorTargetFreq, &Telemetry::compressorCurrent,
+      &Telemetry::supplyVoltage,        &Telemetry::indoorAirTemp,        &Telemetry::indoorCoilTemp,
+      &Telemetry::outdoorCoilTemp,      &Telemetry::outdoorAirTemp,       &Telemetry::dischargeTemp,
+      &Telemetry::indoorFanTargetSpeed, &Telemetry::indoorFanSpeed,       &Telemetry::waterPump,
+      &Telemetry::outdoorFanSpeed,      &Telemetry::outdoorFanTargetSpeed, &Telemetry::outdoorUnitPower,
+      &Telemetry::vaneAngleHorizontal,  &Telemetry::vaneAngleVertical,    &Telemetry::defrostPhase,
+  };
+  static_assert(sizeof(fields) / sizeof(fields[0]) == sizeof(Telemetry) / sizeof(float),
+                "sameTelemetry must compare every Telemetry field");
+  for (auto field : fields)
+    if (!sameFloat(a.*field, b.*field))
+      return false;
+  return true;
 }
 
 // Logs a group 0x45 reply in hex when it differs from the last one, so the defrost byte can be
@@ -241,24 +251,40 @@ static void logGroup5(const FrameData &data) {
   LOG_I(TAG, "Group 0x45 reply (%u bytes): %s", (unsigned) data.size(), hex);
 }
 
-void AirConditioner::m_getTelemetry(uint8_t group) {
+void AirConditioner::m_telemetryMiss(size_t index) {
+  if (index < TELEMETRY_CORE_GROUPS || this->m_telemetryMisses[index] >= TELEMETRY_MAX_MISSES)
+    return;
+  if (++this->m_telemetryMisses[index] == TELEMETRY_MAX_MISSES)
+    LOG_I(TAG, "Group 0x%02X is not answered, no longer queried.", TELEMETRY_GROUPS[index]);
+}
+
+void AirConditioner::m_getTelemetry(size_t index) {
+  const uint8_t group = TELEMETRY_GROUPS[index];
   QueryGroupData data(group);
   LOG_D(TAG, "Enqueuing a GET_TELEMETRY(0x41) request for group 0x%02X...", group);
   this->m_queueRequest(FrameType::DEVICE_QUERY, std::move(data),
     // onData: any 0xC1 group reply ends the request. Units sometimes answer with another group,
     // so the reply is decoded by its own group byte, not by the one asked for.
-    [this](FrameData data) -> ResponseStatus {
+    [this, index, group](FrameData data) -> ResponseStatus {
       if (data.size() < 4 || data.data()[0] != 0xC1 || data.data()[1] != 0x21)
         return ResponseStatus::RESPONSE_WRONG;
-      if ((data.data()[3] & 0x0F) == 0x05)
+      const uint8_t replyGroup = data.data()[3] & 0x0F;
+      if (replyGroup == 0x05)
         logGroup5(data);
+      if (replyGroup == (group & 0x0F))
+        this->m_telemetryMisses[index] = 0;
+      else
+        this->m_telemetryMiss(index);
       Telemetry telemetry = this->m_telemetry;
       if (parseTelemetryGroup(data.data(), data.size(), telemetry) && !sameTelemetry(telemetry, this->m_telemetry)) {
         this->m_telemetry = telemetry;
         this->sendUpdate();
       }
       return ResponseStatus::RESPONSE_OK;
-    }
+    },
+    nullptr,
+    // onError: no reply
+    [this, index]() { this->m_telemetryMiss(index); }
   );
 }
 
@@ -481,6 +507,8 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   }
   setProperty(this->m_displayOn, newStatus.getDisplayOn(), hasUpdate);
   setProperty(this->m_purifier, newStatus.getPurifier(), hasUpdate);
+  setProperty(this->m_errorCode, newStatus.getErrorCode(), hasUpdate);
+  setProperty(this->m_filterFull, newStatus.getFilterFull(), hasUpdate);
   setProperty(this->m_indoorHumidity, newStatus.getHumiditySetpoint(), hasUpdate);
   if (hasUpdate)
     this->sendUpdate();

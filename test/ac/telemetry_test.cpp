@@ -37,9 +37,14 @@ static void testHeating() {
   assert(near(t.indoorCoilTemp, 44.0F));
   assert(near(t.outdoorCoilTemp, -0.5F));
   assert(near(t.dischargeTemp, 75));
+  assert(near(t.compressorCurrent, 5));
+  assert(near(t.indoorAirTemp, 20.5F));
+  assert(near(t.outdoorAirTemp, 0.5F));
   assert(std::isnan(t.indoorFanSpeed));
   assert(parseTelemetryGroup(g42.data(), g42.size(), t));
   assert(near(t.indoorFanSpeed, 664));
+  assert(near(t.indoorFanTargetSpeed, 664));
+  assert(near(t.waterPump, 0));
   assert(parseTelemetryGroup(g43.data(), g43.size(), t));
   assert(near(t.outdoorFanSpeed, 904));
   assert(near(t.compressorFreq, 37));  // other groups leave group 0x41 fields alone
@@ -66,11 +71,11 @@ static void testRejects() {
   Telemetry t;
   // Power (0x44) and stray groups are not decoded here
   const Bytes g44{0xC1, 0x21, 0x01, 0x44, 0x00, 0x00, 0x60, 0xBB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-  const Bytes g47{0xC1, 0x21, 0x01, 0x47, 0x00, 0xFE, 0x04, 0x00, 0x00, 0x00, 0x72, 0x00, 0x00, 0x00, 0x00};
+  const Bytes g46{0xC1, 0x21, 0x01, 0x46, 0x00, 0xFE, 0x04, 0x00, 0x00, 0x00, 0x72, 0x00, 0x00, 0x00, 0x00};
   const Bytes status{0xC0, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E};
   const Bytes shortFrame{0xC1, 0x21, 0x01, 0x41, 0x25};
   assert(!parseTelemetryGroup(g44.data(), g44.size(), t));
-  assert(!parseTelemetryGroup(g47.data(), g47.size(), t));
+  assert(!parseTelemetryGroup(g46.data(), g46.size(), t));
   assert(!parseTelemetryGroup(status.data(), status.size(), t));
   assert(!parseTelemetryGroup(shortFrame.data(), shortFrame.size(), t));
   assert(!parseTelemetryGroup(nullptr, 0, t));
@@ -105,11 +110,45 @@ static void testDefrost() {
   assert(std::isnan(t.compressorFreq));
 }
 
+static void testExtraGroups() {
+  Telemetry t;
+  // Group 0x40: powered, total compressor and current run time as days (BE), h, min, s
+  const Bytes g40{0xC1, 0x21, 0x01, 0x40, 0x01, 0x2C, 0x05, 0x1E, 0x00, 0x00, 0x64, 0x02, 0x00, 0x00,
+                  0x00, 0x00, 0x01, 0x1E, 0x00, 0x00};
+  assert(parseTelemetryGroup(g40.data(), g40.size(), t));
+  assert(near(t.poweredHours, 300 * 24 + 5.5F));
+  assert(near(t.compressorTotalHours, 100 * 24 + 2));
+  assert(near(t.compressorRunHours, 1.5F));
+  const Bytes shortG40{0xC1, 0x21, 0x01, 0x40, 0x01, 0x2C, 0x05, 0x1E, 0x00, 0x00, 0x64, 0x02, 0x00, 0x00};
+  Telemetry u;
+  assert(!parseTelemetryGroup(shortG40.data(), shortG40.size(), u));
+  // Group 0x47: outdoor unit power, little-endian at body bytes 6..7 (captured from the Senville unit)
+  const Bytes g47{0xC1, 0x21, 0x01, 0x47, 0x00, 0xFE, 0x04, 0x00, 0x00, 0x00, 0x72, 0x00, 0x00, 0x00, 0x00};
+  assert(parseTelemetryGroup(g47.data(), g47.size(), t));
+  assert(near(t.outdoorUnitPower, 114));
+  const Bytes g47High{0xC1, 0x21, 0x01, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x05};
+  assert(parseTelemetryGroup(g47High.data(), g47High.size(), t));
+  assert(near(t.outdoorUnitPower, 0x0534));
+  // Group 0x4B: horizontal and vertical vane angles
+  const Bytes g4B{0xC1, 0x21, 0x01, 0x4B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x19};
+  assert(parseTelemetryGroup(g4B.data(), g4B.size(), t));
+  assert(near(t.vaneAngleHorizontal, 50) && near(t.vaneAngleVertical, 25));
+  // Group 0x42 condensate pump bit, group 0x45 outdoor fan target
+  const Bytes g42Pump{0xC1, 0x21, 0x01, 0x42, 0x40, 0x41, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  assert(parseTelemetryGroup(g42Pump.data(), g42Pump.size(), t));
+  assert(near(t.waterPump, 1) && near(t.indoorFanTargetSpeed, 512) && near(t.indoorFanSpeed, 520));
+  const Bytes g45{0xC1, 0x21, 0x01, 0x45, 0x00, 0x00, 0x00, 0x00, 0x71, 0x00, 0x00};
+  assert(parseTelemetryGroup(g45.data(), g45.size(), t));
+  assert(near(t.outdoorFanTargetSpeed, 904) && near(t.defrostPhase, 0));
+  assert(near(t.poweredHours, 300 * 24 + 5.5F));  // other groups leave group 0x40 fields alone
+}
+
 int main() {
   testQueryLayout();
   testHeating();
   testIdle();
   testRejects();
   testDefrost();
-  puts("PASS: telemetry query layout, heating, idle, rejects, defrost");
+  testExtraGroups();
+  puts("PASS: telemetry query layout, heating, idle, rejects, defrost, extra groups");
 }

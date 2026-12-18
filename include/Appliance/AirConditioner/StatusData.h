@@ -152,6 +152,11 @@ class StatusData : public FrameData {
   bool getPurifier() const { return this->m_getValue(9, 0x20); }
   void setPurifier(bool state) { this->m_setMask(9, state, 0x20); }
 
+  /// Error code (byte 16): 0 when no fault is reported. Byte from midea-lan/midea-local XC0MessageBody.
+  uint8_t getErrorCode() const { return this->m_getValue(16); }
+  /// Filter full (dust) flag: byte 13, bit 5 (midea-lan/midea-local full_dust).
+  bool getFilterFull() const { return this->m_getValue(13, 0x20); }
+
   bool isFahrenheits() const { return this->m_getValue(10, 4); }
   void setFahrenheits(bool state) { this->m_setMask(10, state, 4); }
 
