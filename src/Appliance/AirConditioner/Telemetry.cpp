@@ -15,10 +15,14 @@ static float temp(uint8_t raw, int offset) {
 }
 
 bool parseTelemetryGroup(const uint8_t *data, size_t size, Telemetry &out) {
-  if (data == nullptr || size < BODY + 11 || data[0] != 0xC1 || data[1] != 0x21)
+  if (data == nullptr || size < BODY + 7 || data[0] != 0xC1 || data[1] != 0x21)
     return false;
   const uint8_t *b = data + BODY;
-  switch (data[3] & 0x0F) {
+  const uint8_t group = data[3] & 0x0F;
+  // Group 0x45 replies can be short; the other groups need 11 body bytes
+  if (group != 0x05 && size < BODY + 11)
+    return false;
+  switch (group) {
     case 0x01:
       out.compressorFreq = b[0];
       out.compressorTargetFreq = b[1];
@@ -32,6 +36,9 @@ bool parseTelemetryGroup(const uint8_t *data, size_t size, Telemetry &out) {
       return true;
     case 0x03:
       out.outdoorFanSpeed = b[6] * 8.0F;
+      return true;
+    case 0x05:
+      out.defrostPhase = b[6];
       return true;
     default:
       return false;

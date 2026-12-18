@@ -81,10 +81,35 @@ static void testRejects() {
   assert(std::isnan(t.indoorCoilTemp) && std::isnan(t.outdoorCoilTemp) && std::isnan(t.dischargeTemp));
 }
 
+static void testDefrost() {
+  // Group 0x45: body byte 6 (payload byte 10) is the defrost state, 0 when not defrosting
+  const Bytes idle{0xC1, 0x21, 0x01, 0x45, 0x00, 0x00, 0x00, 0x00, 0x71, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const Bytes active{0xC1, 0x21, 0x01, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00};
+  // Answered as 0x05 and only 11 bytes long: still decoded
+  const Bytes shortReply{0xC1, 0x21, 0x01, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+  const Bytes tooShort{0xC1, 0x21, 0x01, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  Telemetry t;
+  assert(std::isnan(t.defrostPhase));
+  assert(!parseTelemetryGroup(tooShort.data(), tooShort.size(), t));
+  assert(std::isnan(t.defrostPhase));
+  assert(parseTelemetryGroup(idle.data(), idle.size(), t));
+  assert(near(t.defrostPhase, 0));
+  assert(parseTelemetryGroup(active.data(), active.size(), t));
+  assert(near(t.defrostPhase, 2));
+  assert(parseTelemetryGroup(shortReply.data(), shortReply.size(), t));
+  assert(near(t.defrostPhase, 1));
+  assert(std::isnan(t.compressorFreq));  // group 0x45 leaves the other fields alone
+  // The short length is only accepted for group 0x45
+  const Bytes shortG41{0xC1, 0x21, 0x01, 0x41, 0x25, 0x25, 0x00, 0x05, 0xED, 0x03, 0x47};
+  assert(!parseTelemetryGroup(shortG41.data(), shortG41.size(), t));
+  assert(std::isnan(t.compressorFreq));
+}
+
 int main() {
   testQueryLayout();
   testHeating();
   testIdle();
   testRejects();
-  puts("PASS: telemetry query layout, heating, idle, rejects");
+  testDefrost();
+  puts("PASS: telemetry query layout, heating, idle, rejects, defrost");
 }

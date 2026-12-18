@@ -1,4 +1,6 @@
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include "Appliance/AirConditioner/AirConditioner.h"
 #include <cmath>
 #include "Helpers/Timer.h"
@@ -219,7 +221,24 @@ static bool sameTelemetry(const Telemetry &a, const Telemetry &b) {
          sameFloat(a.compressorTargetFreq, b.compressorTargetFreq) &&
          sameFloat(a.supplyVoltage, b.supplyVoltage) && sameFloat(a.indoorCoilTemp, b.indoorCoilTemp) &&
          sameFloat(a.outdoorCoilTemp, b.outdoorCoilTemp) && sameFloat(a.dischargeTemp, b.dischargeTemp) &&
-         sameFloat(a.indoorFanSpeed, b.indoorFanSpeed) && sameFloat(a.outdoorFanSpeed, b.outdoorFanSpeed);
+         sameFloat(a.indoorFanSpeed, b.indoorFanSpeed) && sameFloat(a.outdoorFanSpeed, b.outdoorFanSpeed) &&
+         sameFloat(a.defrostPhase, b.defrostPhase);
+}
+
+// Logs a group 0x45 reply in hex when it differs from the last one, so the defrost byte can be
+// checked against what the unit does (its other bytes are not decoded yet).
+static void logGroup5(const FrameData &data) {
+  static uint8_t last[32];
+  static size_t lastSize = 0;
+  const size_t n = data.size() < sizeof(last) ? data.size() : sizeof(last);
+  if (n == lastSize && memcmp(last, data.data(), n) == 0)
+    return;
+  memcpy(last, data.data(), n);
+  lastSize = n;
+  char hex[3 * sizeof(last) + 1] = {0};
+  for (size_t i = 0; i < n; ++i)
+    snprintf(hex + 3 * i, 4, "%02X ", data.data()[i]);
+  LOG_I(TAG, "Group 0x45 reply (%u bytes): %s", (unsigned) data.size(), hex);
 }
 
 void AirConditioner::m_getTelemetry(uint8_t group) {
@@ -231,6 +250,8 @@ void AirConditioner::m_getTelemetry(uint8_t group) {
     [this](FrameData data) -> ResponseStatus {
       if (data.size() < 4 || data.data()[0] != 0xC1 || data.data()[1] != 0x21)
         return ResponseStatus::RESPONSE_WRONG;
+      if ((data.data()[3] & 0x0F) == 0x05)
+        logGroup5(data);
       Telemetry telemetry = this->m_telemetry;
       if (parseTelemetryGroup(data.data(), data.size(), telemetry) && !sameTelemetry(telemetry, this->m_telemetry)) {
         this->m_telemetry = telemetry;

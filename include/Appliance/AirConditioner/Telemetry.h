@@ -19,10 +19,14 @@ struct Telemetry {
   float dischargeTemp{NAN};         // Tp, °C, group 0x41
   float indoorFanSpeed{NAN};        // rpm, group 0x42
   float outdoorFanSpeed{NAN};       // rpm, group 0x43
+  /// Defrost state, group 0x45 body byte 6: 0 when not defrosting. Some units report a phase
+  /// (1 starting, 2 active, 3 ending); others only nonzero. Layout from
+  /// mteutelink/midea-msmarthome-ac-euosk105 (GetSensorStateCommand) and wuwentao/midea_ac_lan.
+  float defrostPhase{NAN};
 };
 
 /// Groups that parseTelemetryGroup() decodes, in query order.
-static const uint8_t TELEMETRY_GROUPS[] = {0x41, 0x42, 0x43};
+static const uint8_t TELEMETRY_GROUPS[] = {0x41, 0x42, 0x43, 0x45};
 
 /// Decodes one 0xC1 group reply (the frame payload, starting at the 0xC1 byte) into `out`.
 /// The group is read from the reply itself (byte 3, low nibble): units answer 0x43 as 0x03 and
